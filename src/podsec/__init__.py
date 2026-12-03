@@ -1,0 +1,41 @@
+"""Public interface, re-exported from the implementation module."""
+
+from .admission import (
+    VERSION,
+    MAX_FIELDS,
+    LEVELS,
+    FLAGS,
+    KNOWN_CAPS,
+    KNOWN_VOLUMES,
+    STATES,
+    EVENTS,
+    parse_pod,
+    normalize_namespace,
+    flag_violations,
+    capability_check,
+    volume_check,
+    pod_digest,
+    verify_digest,
+    admission_step,
+    evaluate,
+)
+
+__all__ = [
+    "VERSION",
+    "MAX_FIELDS",
+    "LEVELS",
+    "FLAGS",
+    "KNOWN_CAPS",
+    "KNOWN_VOLUMES",
+    "STATES",
+    "EVENTS",
+    "parse_pod",
+    "normalize_namespace",
+    "flag_violations",
+    "capability_check",
+    "volume_check",
+    "pod_digest",
+    "verify_digest",
+    "admission_step",
+    "evaluate",
+]
