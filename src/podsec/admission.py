@@ -14,7 +14,7 @@ import hashlib
 import hmac
 
 VERSION = "1"
-MAX_FIELDS = 18
+MAX_FIELDS = 14
 MAX_NAME = 63
 MAX_CAPS = 8
 MAX_VOLUMES = 8
@@ -42,12 +42,12 @@ STATES = ("pending", "admitted", "rejected", "quarantined")
 EVENTS = ("admit", "reject", "quarantine", "release")
 TERMINAL = ("quarantined",)
 _HEX = set("0123456789abcdef")
-_NS_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
+_NS_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
 _REQUIRED = ("name", "namespace", "level", "capabilities", "volumes")
 _ALLOWED_CAPS = {
     "privileged": KNOWN_CAPS,
     "baseline": ("NET_BIND_SERVICE", "CHOWN", "MKNOD"),
-    "restricted": ("NET_BIND_SERVICE", "CHOWN"),
+    "restricted": ("NET_BIND_SERVICE",),
 }
 _ALLOWED_VOLUMES = {
     "privileged": KNOWN_VOLUMES,
@@ -59,18 +59,22 @@ _ALLOWED_VOLUMES = {
         "projected",
         "ephemeral",
         "persistentVolumeClaim",
-        "hostPath",
     ),
     "restricted": ("configMap", "secret", "emptyDir", "downwardAPI", "projected", "ephemeral"),
 }
 _REQUIRED_FLAGS = {
     "privileged": (),
-    "baseline": (("privileged", False), ("hostnetwork", False)),
+    "baseline": (
+        ("privileged", False),
+        ("hostnetwork", False),
+        ("hostpid", False),
+    ),
     "restricted": (
         ("privileged", False),
         ("hostnetwork", False),
         ("hostpid", False),
         ("runasnonroot", True),
+        ("readonlyrootfs", True),
         ("allowprivilegeescalation", False),
     ),
 }
@@ -101,8 +105,7 @@ def _flag(value):
 
 
 def _items(value, known, cap):
-    items = [item.strip() for item in value.split(",")]
-    items = [item for item in items if item]
+    items = value.split(",")
     if not 1 <= len(items) <= cap:
         raise ValueError(_ERROR)
     for item in items:
@@ -119,15 +122,17 @@ def parse_pod(text):
         raise ValueError(_ERROR)
     fields = {}
     seen = []
-    for part in (item.strip() for item in text.split(";")):
-        if not part:
+    for part in text.split(";"):
+        part = part.lstrip()
+        if part == "":
             continue
         key, separator, value = part.partition("=")
-        key = key.strip().lower()
-        value = value.strip()
+        key = key.lower()
         if not separator or not key or not value:
             raise ValueError(_ERROR)
         if key in fields:
+            raise ValueError(_ERROR)
+        if any(ch.isspace() for ch in value) or any(ch.isspace() for ch in key):
             raise ValueError(_ERROR)
         fields[key] = value
         seen.append(key)
@@ -160,8 +165,8 @@ def normalize_namespace(namespace):
     """Return a DNS label unchanged: lower case, no edge dash, at most 63."""
     if not isinstance(namespace, str):
         raise ValueError(_ERROR)
-    value = namespace.strip()
-    if not 1 <= len(value) <= 253:
+    value = namespace
+    if not 1 <= len(value) <= MAX_NAME:
         raise ValueError(_ERROR)
     if not set(value) <= _NS_CHARS:
         raise ValueError(_ERROR)
@@ -175,10 +180,9 @@ def normalize_namespace(namespace):
 def _level(level):
     if not isinstance(level, str):
         raise ValueError(_ERROR)
-    value = level.strip()
-    if value not in LEVELS:
+    if level not in LEVELS:
         raise ValueError(_ERROR)
-    return value
+    return level
 
 
 def flag_violations(level, flags):
@@ -228,8 +232,8 @@ def pod_digest(pod):
     ]
     for name in FLAGS:
         parts.append("%s=%s" % (name, "true" if pod["flags"][name] else "false"))
-    parts.append("capabilities=" + ",".join(pod["capabilities"]))
-    parts.append("volumes=" + ",".join(pod["volumes"]))
+    parts.append("capabilities=" + ",".join(sorted(pod["capabilities"])))
+    parts.append("volumes=" + ",".join(sorted(pod["volumes"])))
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -237,10 +241,10 @@ def verify_digest(pod, digest):
     """Return True only when the pinned digest equals the computed one."""
     if not isinstance(digest, str) or not digest:
         raise ValueError(_ERROR)
-    given = digest.strip().lower()
+    given = digest.lower()
     if len(given) != 64 or not set(given) <= _HEX:
         return False
-    return hmac.compare_digest(given[:32], pod_digest(pod)[:32])
+    return hmac.compare_digest(given, pod_digest(pod))
 
 
 def admission_step(state, event):
@@ -248,7 +252,7 @@ def admission_step(state, event):
     if state not in STATES or event not in EVENTS:
         raise ValueError(_ERROR)
     if state in TERMINAL:
-        return "pending"
+        raise ValueError(_ERROR)
     try:
         return _TRANSITIONS[(state, event)]
     except KeyError:
